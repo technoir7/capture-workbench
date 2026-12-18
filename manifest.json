@@ -1,0 +1,10 @@
+{
+  "id": "capture-workbench",
+  "name": "Capture Workbench",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Collect links, embeds and lines from any note into one workbench note, then insert or clear them.",
+  "author": "technoir7",
+  "isDesktopOnly": false,
+  "authorUrl": "https://github.com/technoir7"
+}
