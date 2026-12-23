@@ -9,7 +9,9 @@ import {
   nearestHeading,
   newBlockId,
   normalizeWorkbenchPath,
+  stripBlockId,
 } from "./core.ts";
+import { blockIdLine } from "./block-id.ts";
 
 interface Settings {
   workbenchPath: string;
@@ -96,23 +98,39 @@ export default class CaptureWorkbench extends Plugin {
     const link = (subpath?: string) => this.app.fileManager.generateMarkdownLink(file, this.workbenchPath, subpath);
 
     if (action.target === "note") return { kind: action.embed ? "embed" : "link", link: link() };
-    if (action.target === "heading") {
-      const headings = (this.app.metadataCache.getFileCache(file)?.headings ?? []).map((h) => ({
+    const heading = nearestHeading(
+      (this.app.metadataCache.getFileCache(file)?.headings ?? []).map((h) => ({
         line: h.position.start.line,
         heading: h.heading,
-      }));
-      const heading = nearestHeading(headings, line);
+      })),
+      line,
+    );
+    if (action.target === "heading") {
       if (heading === null) throw new CaptureError("no heading above the cursor");
       return { kind: action.embed ? "embed" : "link", link: link(headingSubpath(heading)) };
     }
+
     const text = editor.getLine(line);
-    if (action.target === "line" && !this.settings.copyWithLink) return { kind: "text", text };
-    // Block links need an id on the source line; write it there before linking to it.
-    const { line: withId, id } = ensureBlockId(text, () => newBlockId());
-    if (withId !== text) editor.setLine(line, withId);
-    const blockLink = link("#^" + id);
-    if (action.target === "line") return { kind: "text", text, link: blockLink };
-    return { kind: action.embed ? "embed" : "link", link: blockLink };
+    const idLine = blockIdLine(editor.getValue().split("\n"), line);
+    if (action.target === "line") {
+      // In code "a ^b" is not a block id, so only strip one where Obsidian would read one.
+      const copied = idLine === null ? text : stripBlockId(text);
+      if (!this.settings.copyWithLink) return { kind: "text", text: copied };
+      // Properties, code, tables and headings can't hold an id, so link to the nearest heading, or the note.
+      const source = idLine === null ? link(heading === null ? undefined : headingSubpath(heading)) : this.linkToBlock(editor, idLine, link);
+      return { kind: "text", text: copied, link: source };
+    }
+    if (!text.trim()) throw new CaptureError("cannot link to an empty line");
+    if (idLine === null) throw new CaptureError("Obsidian can't link to this kind of line. Link the heading or the note instead");
+    return { kind: action.embed ? "embed" : "link", link: this.linkToBlock(editor, idLine, link) };
+  }
+
+  /** Links to the block ending at idLine, first writing an id there if it has none. */
+  linkToBlock(editor: Editor, idLine: number, link: (subpath: string) => string): string {
+    const text = editor.getLine(idLine);
+    const { line, id } = ensureBlockId(text, () => newBlockId());
+    if (line !== text) editor.setLine(idLine, line);
+    return link("#^" + id);
   }
 
   async getOrCreateWorkbench(): Promise<TFile> {
@@ -194,7 +212,7 @@ class WorkbenchSettingTab extends PluginSettingTab {
       );
     new Setting(containerEl)
       .setName("Link copied lines to their source")
-      .setDesc("When copying a line, add a link back to it (this adds a block id to the source line).")
+      .setDesc("When copying a line, add a link back to it (this adds a block id to the source, where Obsidian allows one).")
       .addToggle((t) =>
         t.setValue(this.plugin.settings.copyWithLink).onChange(async (v) => {
           this.plugin.settings.copyWithLink = v;

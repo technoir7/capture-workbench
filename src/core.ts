@@ -7,7 +7,7 @@ export type Item =
 
 // Bullets, numbered items and checkboxes: "- ", "* ", "+ ", "3. ", optionally followed by "[ ] ".
 const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])\s+/;
-const BLOCK_ID = /\s\^([A-Za-z0-9-]+)$/;
+const BLOCK_ID = /(?:^|\s)\^([A-Za-z0-9-]+)$/;
 const DEFAULT_PATH = "Workbench.md";
 
 // A slip the user can fix (wrong cursor spot, empty line). Shown as a notice, not logged as a crash.
@@ -40,6 +40,11 @@ export function ensureBlockId(line: string, makeId: () => string): { line: strin
   if (existing) return { line: trimmed, id: existing[1] };
   const id = makeId();
   return { line: `${trimmed} ^${id}`, id };
+}
+
+/** The line without its block id: a copy that kept it would give two lines the same id. */
+export function stripBlockId(line: string): string {
+  return line.trimEnd().replace(BLOCK_ID, "");
 }
 
 export function newBlockId(random: () => number = Math.random): string {

@@ -9,8 +9,10 @@ import {
   nearestHeading,
   newBlockId,
   normalizeWorkbenchPath,
+  stripBlockId,
   toEmbed,
 } from "../src/core.ts";
+import { blockIdLine } from "../src/block-id.ts";
 
 test("link item gets the configured prefix", () => {
   assert.equal(buildItem({ kind: "link", link: "[[Note]]" }, "- "), "- [[Note]]");
@@ -118,4 +120,67 @@ test("everyday slips are CaptureErrors so the plugin can show them without loggi
   assert.throws(() => buildItem({ kind: "text", text: " " }, "- "), CaptureError);
   assert.throws(() => ensureBlockId("", () => "x"), CaptureError);
   assert.throws(() => toEmbed("Note"), (e) => !(e instanceof CaptureError));
+});
+
+// Where Obsidian 1.13.7 reads a block id, checked in a scratch vault on 2026-12-22. Anywhere else an id is
+// plain text: the link goes nowhere, and in the cases below that return null it also damages the note.
+const spot = (note: string, line: number) => blockIdLine(note.split("\n"), line);
+
+test("a block id goes at the end of the whole paragraph, not the cursor's line", () => {
+  assert.equal(spot("one line", 0), 0);
+  assert.equal(spot("a\nb\nc\n\nnext", 0), 2);
+  assert.equal(spot("a\nb\n# Heading", 0), 1);
+});
+
+test("a list item holds its own id, after any wrapped lines", () => {
+  const list = "- a\n- b\n  more b\n  - child\n- [ ] task";
+  assert.deepEqual([0, 1, 2, 3, 4].map((n) => spot(list, n)), [0, 2, 2, 3, 4]);
+});
+
+test("a quote or callout takes the id on its last line", () => {
+  assert.equal(spot("> one\n> two\n\nnext", 0), 1);
+  assert.equal(spot("> [!note] Title\n> body", 0), 1);
+});
+
+test("a quote that ends in code, a table or its own title takes no id", () => {
+  assert.equal(spot("> text\n> ```\n> code\n> ```", 0), null);
+  assert.equal(spot("> | a |\n> |---|\n> | 1 |", 0), null);
+  assert.equal(spot("> [!note] Title", 0), null);
+});
+
+test("properties take no id", () => {
+  const note = "---\ntitle: My note\ntags: [a]\n---\nbody";
+  assert.deepEqual([0, 1, 2, 3, 4].map((n) => spot(note, n)), [null, null, null, null, 4]);
+});
+
+test("code, maths, comments and html take no id, fences included", () => {
+  assert.deepEqual([0, 1, 2, 4].map((n) => spot("```js\na = b\n```\n\nafter", n)), [null, null, null, 4]);
+  assert.deepEqual([0, 1, 2, 3].map((n) => spot("~~~~\n~~~\n~~~~\nafter", n)), [null, null, null, 3]);
+  assert.deepEqual([0, 1, 2, 4].map((n) => spot("$$\nx=1\n$$\n\nafter", n)), [null, null, null, 4]);
+  assert.deepEqual([0, 1, 2, 4].map((n) => spot("%%\nhidden\n%%\n\nafter", n)), [null, null, null, 4]);
+  assert.deepEqual([0, 1, 2, 4].map((n) => spot("<div>\nhi\n</div>\n\nafter", n)), [null, null, null, 4]);
+  assert.equal(spot("para\n\n    code", 2), null);
+});
+
+test("tables, headings, rules, footnotes and link definitions take no id", () => {
+  assert.deepEqual([0, 1, 2].map((n) => spot("| a | b |\n|---|---|\n| 1 | 2 |", n)), [null, null, null]);
+  assert.equal(spot("# Plan", 0), null);
+  assert.deepEqual([0, 1].map((n) => spot("Title\n===", n)), [null, null]);
+  assert.equal(spot("text\n\n---\n\ntext", 2), null);
+  assert.equal(spot("[^1]: note", 0), null);
+  assert.equal(spot("[x]: https://example.com", 0), null);
+});
+
+test("an empty line takes no id", () => {
+  assert.equal(spot("a\n\nb", 1), null);
+});
+
+test("an id on a line of its own is reused", () => {
+  assert.equal(spot("> one\n> two\n\n^abc123\n", 0), 3);
+  assert.deepEqual(ensureBlockId("^abc123", () => "zzz"), { line: "^abc123", id: "abc123" });
+});
+
+test("a copied line leaves its block id behind", () => {
+  assert.equal(stripBlockId("an idea ^abc123"), "an idea");
+  assert.equal(stripBlockId("2^10 is 1024"), "2^10 is 1024");
 });
